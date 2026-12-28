@@ -69,7 +69,7 @@ _EVENT_STYLES: Final[dict[EventType, str]] = {
     EventType.PROCESS_STOPPED: colors.MUTED,
     EventType.PROCESS_CHANGED: "yellow",
     EventType.PROCESS_ENRICHED: "cyan",
-    EventType.CONNECTION_OPENED: "blue",
+    EventType.CONNECTION_OPENED: "bright_blue",
     EventType.CONNECTION_CLOSED: colors.MUTED,
     EventType.LISTENER_OPENED: "magenta",
     EventType.LISTENER_CLOSED: colors.MUTED,
@@ -173,6 +173,51 @@ def format_event(event: SecurityEvent) -> Text:
         line.append_text(_socket_summary(data))
         if data.get("attribution") not in (None, "ATTRIBUTED"):
             line.append(f"  [{data['attribution']}]", style=colors.MUTED)
+    return line
+
+
+_TICKER_LABELS: Final[dict[EventType, str]] = {
+    EventType.PROCESS_STARTED: "started",
+    EventType.PROCESS_STOPPED: "exited",
+    EventType.PROCESS_CHANGED: "changed",
+    EventType.CONNECTION_OPENED: "connected",
+    EventType.CONNECTION_CLOSED: "closed",
+    EventType.LISTENER_OPENED: "listening",
+    EventType.LISTENER_CLOSED: "unlistened",
+    EventType.FILE_CREATED: "file new",
+    EventType.FILE_MODIFIED: "file edit",
+    EventType.FILE_DELETED: "file gone",
+    EventType.FILE_RENAMED: "file moved",
+    EventType.PERSISTENCE_ADDED: "autostart+",
+    EventType.PERSISTENCE_REMOVED: "autostart-",
+    EventType.PERSISTENCE_CHANGED: "autostart~",
+    EventType.COLLECTOR_STATUS: "engine",
+}
+# Inventory and enrichment are bookkeeping, not activity, so the ticker never shows them.
+TICKER_EVENTS: Final = frozenset(_TICKER_LABELS)
+_TICKER_WIDTH: Final = max(len(label) for label in _TICKER_LABELS.values())
+
+
+def format_ticker_event(event: SecurityEvent) -> Text:
+    """One short line for the dashboard's narrow activity panel; cropped, never wrapped."""
+    data = event.data
+    kind = event.event_type
+    line = Text(no_wrap=True, overflow="ellipsis")
+    line.append(event.timestamp.astimezone().strftime("%H:%M:%S  "), style=colors.MUTED)
+    label = _TICKER_LABELS.get(kind, kind.value.lower())
+    line.append(label.ljust(_TICKER_WIDTH + 2), style=_EVENT_STYLES.get(kind, ""))
+    if kind is EventType.COLLECTOR_STATUS:
+        line.append(f"{_s(data.get('component'))} {data.get('status')}")
+        return line
+    name = data.get("name", data.get("process"))
+    line.append_text(_process(name, event.pid))
+    if data.get("remote_address") is not None:
+        line.append(" → ", style=colors.MUTED)
+        line.append(format_endpoint(data["remote_address"], data.get("remote_port")))
+    elif kind in (EventType.LISTENER_OPENED, EventType.LISTENER_CLOSED):
+        line.append(f" :{data.get('local_port')}", style=colors.MUTED)
+    elif data.get("parent_name"):
+        line.append(f" ← {_s(data['parent_name'])}", style=colors.MUTED)
     return line
 
 

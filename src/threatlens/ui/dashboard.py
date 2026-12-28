@@ -12,6 +12,10 @@ Interaction:
       the PID-reuse guard and the audit log all apply. Protected processes are refused outright.
     * ``C`` asks to clear RAM (trim working sets). It runs on a background thread so the screen
       stays responsive, and the result is shown in the status line.
+    * Enter opens the inspect panel: identity, signature and the evidence behind the risk score of
+      the selected process. It follows the selection, so ↑/↓ walks through processes.
+    * ``R`` sorts by risk; ``/`` filters by name, PID or user. A filter that hides the selected
+      process clears the selection rather than moving it onto a different program.
 
 Performance: keys are polled every 50 ms and redraw immediately; data and the CPU/RAM sample
 refresh at most once per second. Data is read from the engine's thread-safe in-memory state.
@@ -21,7 +25,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
@@ -47,12 +52,13 @@ from threatlens.core.models import (
     Severity,
 )
 from threatlens.ui import colors
-from threatlens.ui.event_stream import format_event
+from threatlens.ui.event_stream import TICKER_EVENTS, format_ticker_event
 from threatlens.ui.formatting import (
     format_bytes,
     format_percent,
     sanitize_display,
 )
+from threatlens.ui.inspect_panel import inspect_panel
 from threatlens.ui.keyreader import KeyReader
 from threatlens.utils.networking import format_endpoint
 
@@ -72,7 +78,11 @@ TRIM_REASON: Final = "Clear RAM requested from the ThreatLens dashboard"
 _RECENT_EVENTS: Final = 200
 _INPUT_POLL_SECONDS: Final = 0.05
 _STATUS_SECONDS: Final = 8.0
-_SELECTED_STYLE: Final = "bold black on cyan"
+_FILTER_MAX: Final = 40
+_WIDE_COLUMNS: Final = 140
+_HISTORY_SAMPLES: Final = 24
+# Shading blocks, not ▁▂▃: the classic console's Consolas font has no glyphs for those.
+_HISTORY_CELLS: Final = "░▒▓█"
 _SEVERITY_RANK: Final = {s: i for i, s in enumerate(reversed(list(Severity)))}
 
 
@@ -85,11 +95,23 @@ def _meter(fraction: float, width: int, style: str) -> Text:
     return bar
 
 
+def _history(samples: Iterable[float], width: int) -> Text:
+    """Recent load, oldest to newest, one shaded cell per sample."""
+    text = Text()
+    for value in list(samples)[-width:] if width > 0 else ():
+        cell = _HISTORY_CELLS[min(len(_HISTORY_CELLS) - 1, int(value / 100 * len(_HISTORY_CELLS)))]
+        text.append(cell, style=_load_style(value))
+    return text
+
+
 @dataclass(slots=True)
 class DashboardOptions:
-    process_sort: str = "cpu"  # cpu | memory | name
+    process_sort: str = "cpu"  # cpu | memory | name | risk
     paused: bool = False
     show_loopback: bool = False
+    inspecting: bool = False
+    filter_text: str = ""
+    editing_filter: bool = False
 
 
 @dataclass(slots=True)
@@ -97,6 +119,8 @@ class _Recents:
     events: list[SecurityEvent] = field(default_factory=list)
 
     def add(self, event: SecurityEvent) -> None:
+        if event.event_type not in TICKER_EVENTS:
+            return  # inventory at startup would otherwise push out the real activity
         self.events.append(event)
         if len(self.events) > _RECENT_EVENTS:
             del self.events[: len(self.events) - _RECENT_EVENTS]
@@ -127,13 +151,45 @@ class _Status:
     expires_at: float | None  # None: stays until replaced (e.g. while RAM is being cleared)
 
 
-def order_processes(processes: Sequence[ProcessInfo], sort: str) -> list[ProcessInfo]:
+def order_processes(
+    processes: Sequence[ProcessInfo], sort: str, risk: Mapping[str, int] | None = None
+) -> list[ProcessInfo]:
+    """Sort for display. ``risk`` maps ``process_key`` to its active alert's score."""
+    if sort == "risk":
+        scores = risk or {}
+        return sorted(
+            processes,
+            key=lambda p: (
+                -scores.get(p.process_key, 0),
+                p.pid == 0,
+                -(p.cpu_percent or 0.0),
+                p.pid,
+            ),
+        )
     if sort == "memory":
         return sorted(processes, key=lambda p: (-(p.working_set or 0), p.pid))
     if sort == "name":
         return sorted(processes, key=lambda p: (p.name.lower(), p.pid))
     # The Idle process's "CPU" is unused capacity; keep it off the top.
     return sorted(processes, key=lambda p: (p.pid == 0, -(p.cpu_percent or 0.0), p.pid))
+
+
+def filter_processes(processes: Sequence[ProcessInfo], text: str) -> list[ProcessInfo]:
+    """Case-insensitive match on name or user, or a PID prefix."""
+    needle = text.strip().lower()
+    if not needle:
+        return list(processes)
+    return [
+        p
+        for p in processes
+        if needle in p.name.lower()
+        or needle in (p.username or "").lower()
+        or str(p.pid).startswith(needle)
+    ]
+
+
+def _active_alerts(alerts: Sequence[Alert]) -> dict[str, Alert]:
+    return {a.process_key: a for a in alerts if a.process_key and a.status not in TERMINAL_STATUSES}
 
 
 class Dashboard:
@@ -164,6 +220,8 @@ class Dashboard:
         self._frozen: _Data | None = None
         self._cpu: float | None = None
         self._memory: Any = None  # psutil svmem
+        self._cpu_history: deque[float] = deque(maxlen=_HISTORY_SAMPLES)
+        self._memory_history: deque[float] = deque(maxlen=_HISTORY_SAMPLES)
         self._selected_key: str | None = None
         self._selected_index = 0
         self._scroll = 0
@@ -226,6 +284,10 @@ class Dashboard:
             if self._modal is not None:
                 self._handle_modal_key(key)
                 continue
+            if self._options.editing_filter and self._handle_filter_key(key):
+                continue
+            if key == "\x1b" and self._close_topmost():
+                continue
             if key in ("UP", "DOWN", "PGUP", "PGDN", "HOME", "END", "DELETE", "ENTER"):
                 self._handle_named_key(key)
                 continue
@@ -238,6 +300,11 @@ class Dashboard:
                 self._options.process_sort = "memory"
             elif lowered == "n":
                 self._options.process_sort = "name"
+            elif lowered == "r":
+                self._options.process_sort = "risk"
+                self._scroll = 0
+            elif key == "/":
+                self._options.editing_filter = True
             elif lowered == "l":
                 self._options.show_loopback = not self._options.show_loopback
             elif lowered == "t":
@@ -247,6 +314,47 @@ class Dashboard:
             elif key == " ":
                 self._toggle_pause()
         return True
+
+    def _handle_filter_key(self, key: str) -> bool:
+        """Edit the filter. Returns ``False`` for navigation keys, which keep working."""
+        options = self._options
+        if key == "ENTER":
+            options.editing_filter = False
+        elif key == "\x1b":
+            options.editing_filter = False
+            self._set_filter("")
+        elif key == "BACKSPACE":
+            self._set_filter(options.filter_text[:-1])
+        elif len(key) == 1:
+            if key.isprintable() and len(options.filter_text) < _FILTER_MAX:
+                self._set_filter(options.filter_text + key)
+        else:
+            return key == "DELETE"  # never open the stop dialog while typing
+        return True
+
+    def _set_filter(self, text: str) -> None:
+        self._options.filter_text = text
+        self._scroll = 0
+        if self._selected_key not in {p.process_key for p in self._ordered()}:
+            self._selected_key = None
+
+    def _close_topmost(self) -> bool:
+        """Esc: close the inspect panel, then clear the filter. ``False`` if neither is active."""
+        if self._options.inspecting:
+            self._options.inspecting = False
+        elif self._options.filter_text:
+            self._set_filter("")
+        else:
+            return False
+        return True
+
+    def _toggle_inspect(self) -> None:
+        if self._options.inspecting:
+            self._options.inspecting = False
+        elif self.selected_process() is None:
+            self._flash("Select a process first (↑/↓), then press Enter to inspect it.", "yellow")
+        else:
+            self._options.inspecting = True
 
     def _handle_named_key(self, key: str) -> None:
         page = self._visible_rows()
@@ -264,6 +372,8 @@ class Dashboard:
             self._move_to(-1)
         elif key == "DELETE":
             self._open_stop()
+        elif key == "ENTER":
+            self._toggle_inspect()
 
     def _handle_modal_key(self, key: str) -> None:
         modal = self._modal
@@ -311,7 +421,15 @@ class Dashboard:
         self._frozen = self._live_data() if self._options.paused else None
 
     def _ordered(self) -> list[ProcessInfo]:
-        return order_processes(self._data().processes, self._options.process_sort)
+        return self._arrange(self._data())
+
+    def _arrange(self, data: _Data) -> list[ProcessInfo]:
+        """The process rows as shown: filtered, then sorted."""
+        return order_processes(
+            filter_processes(data.processes, self._options.filter_text),
+            self._options.process_sort,
+            {key: alert.risk_score for key, alert in _active_alerts(data.alerts).items()},
+        )
 
     def _visible_rows(self) -> int:
         # Process panel height = screen - header - footer; minus 2 border rows and 1 header row.
@@ -435,16 +553,15 @@ class Dashboard:
     def _sample_system(self) -> None:
         self._cpu = psutil.cpu_percent()
         self._memory = psutil.virtual_memory()
+        self._cpu_history.append(self._cpu)
+        self._memory_history.append(self._memory.percent)
 
     def render(self) -> RenderableType:
         if self._memory is None:
             self._sample_system()
         data = self._data()
-        alert_by_key: dict[str, Alert] = {
-            a.process_key: a
-            for a in data.alerts
-            if a.process_key and a.status not in TERMINAL_STATUSES
-        }
+        alert_by_key = _active_alerts(data.alerts)
+        selected = self.selected_process() if self._options.inspecting else None
 
         layout = Layout()
         layout.split_column(
@@ -453,11 +570,13 @@ class Dashboard:
             Layout(self._footer(), name="footer", size=FOOTER_ROWS),
         )
         layout["body"].split_row(
-            Layout(self._process_panel(data.processes, alert_by_key), name="left", ratio=3),
+            Layout(self._process_panel(data, alert_by_key), name="left", ratio=3),
             Layout(name="right", ratio=2),
         )
         if self._modal is not None:
             layout["right"].update(self._modal_panel(self._modal))
+        elif selected is not None:
+            layout["right"].update(self._inspect_panel(selected))
         else:
             layout["right"].split_column(
                 Layout(self._network_panel(data.connections, alert_by_key), name="net"),
@@ -478,7 +597,7 @@ class Dashboard:
         uptime = int(self._clock() - self._started)
 
         title = Text()
-        title.append(f" {TITLE} ", style="bold white on blue")
+        title.append(f" {colors.BRAND_GLYPH} {TITLE} ", style=colors.BRAND)
         title.append(f"  {SUBTITLE}", style="bold")
         title.append(f"   v{__version__}", style=colors.MUTED)
         title.append(
@@ -501,34 +620,35 @@ class Dashboard:
             Text.assemble(("Uptime  ", colors.MUTED), (_format_uptime(uptime), "bold")),
         )
         meters = Table.grid(expand=True)
-        meters.add_column(ratio=1)
-        meters.add_column(ratio=1)
-        meters.add_row(
-            Text.assemble(
-                ("CPU ", colors.MUTED),
-                _meter(cpu / 100, 22, _load_style(cpu)),
-                (f" {cpu:4.0f}%", _load_style(cpu)),
-            ),
-            Text.assemble(
-                ("RAM ", colors.MUTED),
-                _meter(memory.percent / 100, 22, _load_style(memory.percent)),
-                (f" {memory.percent:4.0f}%", _load_style(memory.percent)),
-                (f"  {format_bytes(memory.used)}/{format_bytes(memory.total)}", colors.MUTED),
-            ),
+        meters.add_column(ratio=1, no_wrap=True)
+        meters.add_column(ratio=1, no_wrap=True)
+        half = (self._console.size.width - 4) // 2
+        bar = 22 if half >= 48 else 10
+        cpu_text = Text.assemble(
+            ("CPU ", colors.MUTED),
+            _meter(cpu / 100, bar, _load_style(cpu)),
+            (f" {cpu:4.0f}%  ", _load_style(cpu)),
         )
+        ram_text = Text.assemble(
+            ("RAM ", colors.MUTED),
+            _meter(memory.percent / 100, bar, _load_style(memory.percent)),
+            (f" {memory.percent:4.0f}%  ", _load_style(memory.percent)),
+            (f"{format_bytes(memory.used)}/{format_bytes(memory.total)}  ", colors.MUTED),
+        )
+        cpu_text.append_text(_history(self._cpu_history, half - cpu_text.cell_len - 1))
+        ram_text.append_text(_history(self._memory_history, half - ram_text.cell_len - 1))
+        meters.add_row(cpu_text, ram_text)
         privilege = "administrator" if self._elevated else "standard user"
         return Panel(
             Group(title, Text(""), stats, meters),
-            border_style="blue",
+            border_style="grey70",
             subtitle=Text(f"{privilege} · every {self._refresh:g}s", style=colors.MUTED),
             subtitle_align="right",
         )
 
-    def _process_panel(
-        self, processes: Sequence[ProcessInfo], alert_by_key: dict[str, Alert]
-    ) -> RenderableType:
+    def _process_panel(self, data: _Data, alert_by_key: dict[str, Alert]) -> RenderableType:
         sort = self._options.process_sort
-        ordered = order_processes(processes, sort)
+        ordered = self._arrange(data)
         rows = self._visible_rows()
         position = self._position(ordered)
         if position >= 0:
@@ -540,7 +660,7 @@ class Dashboard:
 
         table = Table(box=None, expand=True, pad_edge=False, header_style=colors.HEADER)
         table.add_column("PID", justify="right", no_wrap=True)
-        table.add_column("PROCESS", no_wrap=True, ratio=2, overflow="ellipsis")
+        table.add_column("PROCESS", no_wrap=True, ratio=3, overflow="ellipsis")
         table.add_column("USER", no_wrap=True, ratio=2, overflow="ellipsis")
         table.add_column("CPU%", justify="right", no_wrap=True)
         table.add_column("MEM", justify="right", no_wrap=True)
@@ -555,11 +675,11 @@ class Dashboard:
                 name_style = cpu_style = user_style = ""
             risk = (
                 Text(
-                    alert.severity.value,
+                    f"{alert.risk_score:>3} {alert.severity.value}",
                     style="" if selected else colors.SEVERITY_STYLES[alert.severity],
                 )
                 if alert
-                else Text("-", style="" if selected else colors.MUTED)
+                else Text("  -", style="" if selected else colors.MUTED)
             )
             table.add_row(
                 str(p.pid),
@@ -568,12 +688,27 @@ class Dashboard:
                 Text(format_percent(p.cpu_percent), style=cpu_style),
                 format_bytes(p.working_set),
                 risk,
-                style=_SELECTED_STYLE if selected else None,
+                style=colors.SELECTED if selected else None,
             )
-        title = f"PROCESSES  (sort: {sort})"
+        title = Text(f"PROCESSES  (sort: {sort})")
         if position >= 0:
-            title += f"  {position + 1}/{len(ordered)}"
+            title.append(f"  {position + 1}/{len(ordered)}")
+        needle = self._options.filter_text
+        if needle or self._options.editing_filter:
+            cursor = "█" if self._options.editing_filter else ""
+            title.append(f"  /{sanitize_display(needle)}{cursor}", style="bold yellow")
+            title.append(f"  {len(ordered)} of {len(data.processes)}")
         return Panel(table, title=title, title_align="left", border_style="cyan")
+
+    def _inspect_panel(self, process: ProcessInfo) -> Panel:
+        state = self._engine.state
+        return inspect_panel(
+            process,
+            parent=state.parent_of(process),
+            connections=state.connections_of(process.process_key),
+            detections=self._alerts.detections_for(process.process_key),
+            alert_threshold=self._alerts.threshold,
+        )
 
     def _modal_panel(self, modal: _Modal) -> RenderableType:
         if modal.kind is ModalKind.STOP and modal.process is not None:
@@ -685,7 +820,10 @@ class Dashboard:
         table.add_column("PID", justify="right", no_wrap=True)
         table.add_column("PROCESS", no_wrap=True, overflow="ellipsis", ratio=2)
         table.add_column("REMOTE", no_wrap=True, ratio=3, overflow="ellipsis")
-        table.add_column("STATE", no_wrap=True)
+        # In a default 120-column terminal the address matters more than the (usual) state.
+        show_state = self._console.size.width >= _WIDE_COLUMNS
+        if show_state:
+            table.add_column("STATE", no_wrap=True)
         table.add_column("RISK", no_wrap=True)
         for c in active[:16]:
             conn = c.connection
@@ -695,13 +833,14 @@ class Dashboard:
             risk = (
                 Text(alert.severity.value, style=colors.SEVERITY_STYLES[alert.severity])
                 if alert
-                else Text("LOW", style="green")
+                else Text("-", style=colors.MUTED)
             )
+            state = [Text(conn.state.value, style=colors.MUTED)] if show_state else []
             table.add_row(
                 str(conn.pid),
                 Text(sanitize_display(c.process_name or "-")),
                 Text(format_endpoint(conn.remote_address, conn.remote_port), style=remote_style),
-                Text(conn.state.value, style=colors.MUTED),
+                *state,
                 risk,
             )
         subtitle = f"{len(active)} external/active" if active else "no active external connections"
@@ -743,7 +882,9 @@ class Dashboard:
             for e in events
             if self._options.show_loopback or e.data.get("remote_scope") != "LOOPBACK"
         ]
-        lines = [format_event(e) for e in shown[-8:]]
+        # The right column is split into three equal panels, each with two border rows.
+        body_rows = self._console.size.height - HEADER_ROWS - FOOTER_ROWS
+        lines = [format_ticker_event(e) for e in shown[-max(1, body_rows // 3 - 2) :]]
         body: RenderableType = (
             Group(*lines) if lines else Text("waiting for activity…", style=colors.MUTED)
         )
@@ -755,29 +896,34 @@ class Dashboard:
             expires = None if status is None else status.expires_at
             if expires is not None and self._clock() >= expires:
                 self._status = status = None
-        status_line = (
-            status.text
-            if status is not None
-            else Text("Select a process with ↑/↓ to stop it.", style=colors.MUTED)
-        )
-        keys = _key_hint(
-            [
-                ("↑↓", "select"),
-                ("T", "stop"),
-                ("C", "clear RAM"),
-                ("P/M/N", "sort"),
-                ("L", "loopback"),
-                ("Space", "pause"),
-                ("Q", "quit"),
-            ]
-        )
-        return Group(Align.center(status_line), Align.center(keys))
+        status_line = status.text if status is not None else Text(self._hint(), style=colors.MUTED)
+        keys = [
+            ("↑↓", "select"),
+            ("Enter", "inspect"),
+            ("T", "stop"),
+            ("/", "filter"),
+            ("R/P/M/N", "sort"),
+            ("C", "clear RAM"),
+            ("Space", "pause"),
+            ("L", "loopback"),
+        ]
+        quit_key = ("Q", "quit")
+        while keys and _key_hint([*keys, quit_key]).cell_len > self._console.size.width:
+            keys.pop()  # narrow terminal: drop the least important hints, never "quit"
+        return Group(Align.center(status_line), Align.center(_key_hint([*keys, quit_key])))
+
+    def _hint(self) -> str:
+        if self._options.editing_filter:
+            return "Type a process name, PID or user. Enter keeps the filter, Esc clears it."
+        if self._options.filter_text:
+            return "Filter active. Press / to edit it or Esc to clear it."
+        return "Select a process with ↑/↓, then Enter to inspect it or T to stop it."
 
 
 def _key_hint(keys: Sequence[tuple[str, str]]) -> Text:
     text = Text()
     for key, label in keys:
-        text.append(f" {key} ", style="bold black on cyan")
+        text.append(f" {key} ", style=colors.KEYCAP)
         text.append(f" {label}  ", style=colors.MUTED)
     return text
 

@@ -13,6 +13,12 @@ WARNING: Final = "yellow"
 ERROR: Final = "bold red"
 OK: Final = "green"
 
+# The ThreatLens mark in a terminal cell: dark tile, white ring (docs/assets/logo.svg).
+BRAND_GLYPH: Final = "◙"
+BRAND: Final = "bold #1d1d1b on #ffffff"
+SELECTED: Final = "bold #1d1d1b on #ffffff"
+KEYCAP: Final = "bold #1d1d1b on grey82"
+
 SEVERITY_STYLES: Final[dict[Severity, str]] = {
     Severity.NORMAL: "green",
     Severity.LOW: "cyan",

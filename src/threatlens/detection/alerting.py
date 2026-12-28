@@ -151,6 +151,11 @@ class AlertManager:
         with self._lock:
             return sorted(self._alerts.values(), key=lambda a: (-a.risk_score, a.updated_at))
 
+    def detections_for(self, process_key: str) -> list[DetectionResult]:
+        """Every signal held for one process, including those below the alert threshold."""
+        with self._lock:
+            return list(self._detections.get(process_key, ()))
+
     def get(self, alert_id: str) -> Alert | None:
         with self._lock:
             return next((a for a in self._alerts.values() if a.alert_id == alert_id), None)
@@ -163,6 +168,10 @@ class AlertManager:
                     self._alerts[key] = updated
                     return updated
             return None
+
+    @property
+    def threshold(self) -> int:
+        return self._threshold
 
     @property
     def raised(self) -> int:
