@@ -96,7 +96,7 @@ Rules that watch change over time (NET-001, NET-002, NET-003) only fire under
 
 * Any newly installed or first-run unsigned application
 
-**What to do:** Confirm the program is expected; if so, allowlist it by path or hash (baselines arrive in a later phase).
+**What to do:** Confirm the program is expected; if so, allowlist it by path or hash, or capture a baseline with 'threatlens baseline create'.
 
 ### NET-002 — New listening port reachable from the network
 
