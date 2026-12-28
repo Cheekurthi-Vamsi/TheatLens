@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="ThreatLens logo" width="96" height="96">
+
 # ThreatLens
 
 > **See what your Windows system is doing. Detect what shouldn't be happening. Respond safely.**
@@ -7,6 +9,42 @@ Windows 10/11 — a lightweight, educational EDR. It shows *what* is happening, 
 something may be suspicious, and leaves every response decision to you.
 
 It sends no telemetry, never hides itself, and never takes automatic action.
+
+![The ThreatLens dashboard sorted by risk, with two flagged processes on top](docs/assets/screenshots/dashboard.png)
+
+<sub>Real output. The two flagged processes are harmless stand-ins from the [test lab](scripts/lab/README.md);
+the user name and remote addresses are masked.</sub>
+
+## Download
+
+Get `ThreatLens.exe` from the
+[Releases page](https://github.com/Cheekurthi-Vamsi/ThreatLens/releases). It is a single file and
+needs no installation and no Python. Open a terminal in the folder you saved it to and run:
+
+```powershell
+.\ThreatLens.exe                 # opens the live dashboard
+```
+
+The executable is not code-signed, so Windows SmartScreen may warn you the first time you run it.
+To check that your download is intact, compare its hash with the SHA256 in the release notes:
+
+```powershell
+Get-FileHash .\ThreatLens.exe -Algorithm SHA256
+```
+
+## What's new in 0.2.0
+
+* **Inspect without leaving the dashboard.** Press Enter on a process to see its parent, signature,
+  sockets and the evidence behind its risk score, including signals too weak to raise an alert.
+* **Sort by risk** (R) puts flagged processes on top, and the risk column now shows the score.
+* **Filter** (/) by process name, PID or user.
+* **CPU and RAM history** next to the live meters.
+* **A calmer activity panel:** one line per event, without startup inventory noise.
+* **Readable in a 120-column terminal:** process names and remote addresses are no longer cut off.
+* The network panel no longer labels unassessed connections "LOW" risk.
+* New logo, and a matching look.
+
+The full list is in the [changelog](CHANGELOG.md).
 
 ## Status
 
@@ -32,12 +70,12 @@ behind Administrator rights and machine policy — see [architecture §15](docs/
 ## Requirements
 
 * Windows 10 (1709+) or Windows 11, 64-bit
-* Python 3.12+
+* Python 3.12+ to run from source (`ThreatLens.exe` does not need it)
 * No administrator rights required (see [Permissions](#permissions))
 
 ## Installation
 
-### Option A — the standalone executable
+### Option A — build the standalone executable
 
 Build a single-file `ThreatLens.exe` that needs no Python installed:
 
@@ -128,7 +166,7 @@ threatlens status                              # engine health (from another ter
 # Response (confirmed + audited; firewall needs admin)
 threatlens suspend 4832          # freeze a process while you investigate
 threatlens resume 4832
-threatlens terminate 4832        # irreversible; refuses protected system processes
+threatlens terminate 4832        # irreversible; refuses protected processes by default
 threatlens clear-ram             # trim working sets to free physical RAM
 threatlens firewall block-ip 185.1.2.3
 threatlens firewall list | unblock "ThreatLens:ip:185.1.2.3"
@@ -174,33 +212,19 @@ ATT&CK references, and — in `inspect` — why it matters and what you can do.
 
 ### The dashboard
 
-```
-┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│  THREATLENS   Windows Security Monitor   v0.1.0   ● MONITORING                           │
-│ Processes  301        Connections  92        Alerts  1  (0 critical)    Uptime  00:04:12 │
-│ CPU ███──────────────  12%                   RAM ██████████████──  78%  5.7 GB/7.3 GB     │
-└──────────────────────────────────────────────────────────────── standard user · every 2s ┘
-┌─ PROCESSES  (sort: cpu) ──────────────────────┐┌─ NETWORK  (6 external/active) ───────────┐
-│ PID  PROCESS       USER        CPU%  MEM  RISK││ PID  PROCESS   REMOTE        STATE  RISK │
-│ ...                                           │└──────────────────────────────────────────┘
-│                                               │┌─ ALERTS  (1 active) ─────────────────────┐
-│                                               ││   MEDIUM  58 svchost.exe — PROC-005, ... │
-│                                               │└──────────────────────────────────────────┘
-│                                               │┌─ RECENT ACTIVITY ────────────────────────┐
-└───────────────────────────────────────────────┘└──────────────────────────────────────────┘
-                     Select a process with ↑/↓ to stop it.
-  ↑↓ select   T stop   C clear RAM   P/M/N sort   L loopback   Space pause   Q quit
-```
+![Inspecting a flagged process: identity, signature, risk score and evidence](docs/assets/screenshots/inspect.png)
 
 | Key | Action |
 |-----|--------|
 | ↑ ↓ PgUp PgDn Home End | Select a process. The highlight follows the process even when the list re-sorts |
-| **T** or **Delete** | Stop (terminate) the selected process. A panel shows its PID, name, path and user, and nothing happens until you press **Y**. Protected Windows processes are refused |
+| **T** or **Delete** | Stop (terminate) the selected process. A panel shows its PID, name, path and user, and nothing happens until you press **Y**. [Protected processes](#protected-processes) are refused |
 | **C** | Clear RAM: trim the working sets of every process you can access (see below). Asks first; runs in the background |
-| P / M / N | Sort by CPU / memory / name |
+| **Enter** | Inspect the selected process: identity, signature, sockets, risk score and the evidence for it. The panel follows the selection |
+| R / P / M / N | Sort by risk / CPU / memory / name |
+| / | Filter by process name, PID or user. Enter keeps the filter, Esc clears it. While you type, letters are never treated as commands |
 | L | Show loopback connections |
 | Space | Pause: freeze the lists so rows stop moving |
-| Q or Esc | Quit (Esc closes an open dialog first) |
+| Q or Esc | Quit (Esc first closes an open dialog or panel, then clears the filter) |
 
 Every stop and clear-RAM, including cancelled and refused ones, is recorded in the audit log.
 
@@ -210,6 +234,23 @@ drops right away and nothing is closed or deleted. Programs page that memory bac
 next touch it, so they may be briefly slower. Windows already uses free RAM for caching, so this
 is useful before starting something memory-hungry, not as a routine speed-up. As a standard user
 only your own processes are trimmed; run elevated to include other processes.
+
+### Protected processes
+
+Critical Windows processes are protected by default. ThreatLens refuses to stop or suspend:
+
+* core Windows processes such as `lsass.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe` and
+  `services.exe`;
+* every name in `protected_processes` in the `[response]` section of the configuration, which
+  starts with entries such as `svchost.exe`, `dwm.exe` and `MsMpEng.exe`;
+* processes it can see running at SYSTEM integrity, and ThreatLens itself.
+
+Each refusal shows the reason and is recorded in the audit log. The dashboard has no way around it.
+
+**Advanced override.** On the command line, `suspend` and `terminate` accept `--force-protected`.
+ThreatLens still asks you to confirm, unless you also pass `--yes` or have turned off
+`require_confirmation` in the configuration. Forcing a critical process to stop can crash Windows
+or sign you out, so use it only if you are sure.
 
 ## Detection methodology
 
@@ -281,6 +322,7 @@ ruff format --check src tests; ruff check src tests
 mypy
 pytest                                   # unit tests (fakes) + integration tests (real Windows APIs)
 python scripts/generate_rule_docs.py     # after changing rule metadata
+python scripts/build_brand_assets.py     # after changing the logo (needs pip install -e ".[brand]")
 ```
 
 Integration tests only observe benign processes they spawn themselves: sleeping interpreters,

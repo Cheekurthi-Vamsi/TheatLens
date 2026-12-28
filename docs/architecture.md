@@ -311,7 +311,7 @@ ThreatLens/                           (repository root)
 │   ├── security/
 │   │   ├── hashing.py  signatures.py  privileges.py  redaction.py (added)
 │   ├── storage/    database.py repositories.py migrations.py                       (later)
-│   ├── ui/         process_views  network_views  detection_views  event_stream  status_view
+│   ├── ui/         dashboard  inspect_panel  process_views  network_views  detection_views  event_stream  status_view
 │   │               json_output  formatting  colors
 │   └── utils/      windows.py ntapi.py iphlpapi.py networking.py time.py lru.py
 ├── tests/
