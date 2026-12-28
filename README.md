@@ -1,239 +1,194 @@
-<img src="docs/assets/logo.svg" alt="ThreatLens logo" width="96" height="96">
+<p align="center">
+  <img src="docs/assets/social-preview.png" alt="ThreatLens: see what your Windows PC is really doing. Local-first security monitor, 17 detection rules, no telemetry, no admin rights needed." width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.2.0-1d1d1b" alt="Version 0.2.0">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1d1d1b" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Python-3.12%2B-1d1d1b" alt="Python 3.12 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1d1d1b" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#see-it-in-action">See it in action</a> ·
+  <a href="#detection">Detection</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#safe-by-default">Safety</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
 
 # ThreatLens
 
-> **See what your Windows system is doing. Detect what shouldn't be happening. Respond safely.**
+**ThreatLens is a security monitor for Windows that runs in your terminal.** It shows every process
+and network connection it can see, flags the ones that behave suspiciously, and explains why.
+What happens next is always your decision.
 
-ThreatLens is a transparent, local-first, defensive host-security and activity-monitoring CLI for
-Windows 10/11 — a lightweight, educational EDR. It shows *what* is happening, explains *why*
-something may be suspicious, and leaves every response decision to you.
+* **Evidence, not guesses.** Every detection comes with the facts behind it, and every rule is
+  mapped to MITRE ATT&CK.
+* **Private.** Everything stays on your PC. No telemetry, no account, no cloud.
+* **Safe.** It never acts on its own, and it refuses to stop critical Windows processes by default.
+* **Easy to run.** One file, no installation, no administrator rights.
 
-It sends no telemetry, never hides itself, and never takes automatic action.
-
-![The ThreatLens dashboard sorted by risk, with two flagged processes on top](docs/assets/screenshots/dashboard.png)
-
-<sub>Real output. The two flagged processes are harmless stand-ins from the [test lab](scripts/lab/README.md);
-the user name and remote addresses are masked.</sub>
+ThreatLens works alongside your antivirus. It does not replace it.
 
 ## Download
 
-Get `ThreatLens.exe` from the
-[Releases page](https://github.com/Cheekurthi-Vamsi/ThreatLens/releases). It is a single file and
-needs no installation and no Python. Open a terminal in the folder you saved it to and run:
+1. Get `ThreatLens.exe` from the
+   [Releases page](https://github.com/Cheekurthi-Vamsi/ThreatLens/releases).
+2. Open a terminal in the folder you saved it to.
+3. Start the dashboard:
 
-```powershell
-.\ThreatLens.exe                 # opens the live dashboard
-```
+   ```powershell
+   .\ThreatLens.exe
+   ```
 
-The executable is not code-signed, so Windows SmartScreen may warn you the first time you run it.
-To check that your download is intact, compare its hash with the SHA256 in the release notes:
+You need 64-bit Windows 10 (1709 or later) or Windows 11. You do not need Python.
 
-```powershell
-Get-FileHash .\ThreatLens.exe -Algorithm SHA256
-```
+> [!NOTE]
+> The executable is not code-signed, so Windows SmartScreen may warn you the first time. To check
+> your download, run `Get-FileHash .\ThreatLens.exe -Algorithm SHA256` and compare the result with
+> the SHA256 in the release notes.
 
-## What's new in 0.2.0
+Prefer to run it from source? See [Install from source](#install-from-source).
 
-* **Inspect without leaving the dashboard.** Press Enter on a process to see its parent, signature,
-  sockets and the evidence behind its risk score, including signals too weak to raise an alert.
-* **Sort by risk** (R) puts flagged processes on top, and the risk column now shows the score.
-* **Filter** (/) by process name, PID or user.
-* **CPU and RAM history** next to the live meters.
-* **A calmer activity panel:** one line per event, without startup inventory noise.
-* **Readable in a 120-column terminal:** process names and remote addresses are no longer cut off.
-* The network panel no longer labels unassessed connections "LOW" risk.
-* New logo, and a matching look.
+## See it in action
 
-The full list is in the [changelog](CHANGELOG.md).
+**Find the risk.** Press `R` to put flagged processes on top.
 
-## Status
+![The ThreatLens dashboard sorted by risk, with two flagged processes at the top](docs/assets/screenshots/dashboard.png)
 
-**All 14 phases are complete.** ThreatLens ships as a CLI and as a single-file
-`ThreatLens.exe`; running the executable with no arguments opens the live btop-style dashboard.
-The `threatlens` command is available in both **PowerShell** and **Command Prompt (cmd)** — see
-[Option C](#option-c--threatlens-in-every-shell-powershell-and-cmd).
+**Understand it.** Press `Enter` to see who started the process, whether it is signed, and the
+evidence behind its score.
 
-| Area | What works |
-|------|-----------|
-| Visibility | Processes, lineage, sockets (owning PID + service), persistence/autostart, file activity |
-| Correlation | Process ↔ network ↔ lineage, joined by PID **and** kernel creation time (PID-reuse safe) |
-| Detection | 17 evidence-based rules across origin, signature, masquerade, lineage, execution, network, persistence and file activity |
-| Scoring | Noisy-OR risk scoring with a corroboration bonus and conservative caps; alerts you triage |
-| Storage | Local SQLite (WAL), migrations, retention, crash-safe batched writes |
-| Dashboard | Live multi-panel screen (`monitor`, the default) with keyboard controls |
-| Response | Suspend / resume / terminate with a protected-process safety layer and PID-reuse guard; firewall block/unblock; every action confirmed and audited |
-| Baselines | Capture a known-good picture, then see exactly what's new; allowlist by path / SHA256 / signer |
+![Inspecting invoice.pdf.exe: identity, signature, a risk score of 54 out of 100 and the evidence](docs/assets/screenshots/inspect.png)
 
-Deferred as clearly-scoped roadmap items: event-log ingestion and per-process DNS (both gated
-behind Administrator rights and machine policy — see [architecture §15](docs/architecture.md#15-implementation-phases)).
+**Decide.** Press `T` to stop it. ThreatLens shows exactly what will be stopped and waits for you
+to confirm.
 
-## Requirements
+![The confirmation panel, showing the PID, name, path and user before anything is stopped](docs/assets/screenshots/stop-confirmation.png)
 
-* Windows 10 (1709+) or Windows 11, 64-bit
-* Python 3.12+ to run from source (`ThreatLens.exe` does not need it)
-* No administrator rights required (see [Permissions](#permissions))
+<sub>Real output. The two flagged processes are harmless copies of `ping.exe` from the
+[test lab](scripts/lab/README.md). The user name and remote addresses are masked.</sub>
 
-## Installation
-
-### Option A — build the standalone executable
-
-Build a single-file `ThreatLens.exe` that needs no Python installed:
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-pip install -e ".[dev]"          # dev extras include PyInstaller
-pyinstaller ThreatLens.spec --noconfirm
-```
-
-This produces `dist\ThreatLens.exe` (~17 MB). Copy it anywhere and run it:
-
-```powershell
-.\ThreatLens.exe                 # opens the live dashboard
-.\ThreatLens.exe processes       # or any command
-```
-
-Double-clicking `ThreatLens.exe` in a terminal (or from Explorer) with no arguments launches the
-btop-style dashboard.
-
-### Option B — from source
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-pip install -e .
-threatlens --help
-```
-
-If activation is blocked by the execution policy, run
-`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first (current window only), or call
-`.venv\Scripts\threatlens.exe` directly. (The pip console command is `threatlens`; the packaged
-executable is `ThreatLens.exe` — same program.)
-
-### Option C — `threatlens` in every shell (PowerShell and cmd)
-
-To run `threatlens` from any PowerShell or Command Prompt window, without activating a virtual
-environment first, install it into your regular Python. Run this from the repository folder in a
-window where no virtual environment is active:
-
-```powershell
-py -m pip install -e .
-```
-
-pip places `threatlens.exe` in Python's `Scripts` folder (for example
-`%LOCALAPPDATA%\Programs\Python\Python313\Scripts`), which is on `PATH` when Python was installed
-with *Add python.exe to PATH*. Open a **new** terminal and the command works in either shell:
-
-```powershell
-# PowerShell
-PS C:\Users\you> threatlens monitor
-```
-
-```bat
-:: Command Prompt
-C:\Users\you> threatlens monitor
-```
-
-Because the install is editable (`-e`), changes to the source take effect without reinstalling.
-If the command is not found, add the folder printed by
-`py -c "import sysconfig; print(sysconfig.get_path('scripts'))"` to your user `PATH`.
-To remove it: `py -m pip uninstall threatlens`.
-
-## Usage
-
-```powershell
-# Processes
-threatlens processes --sort memory --limit 15
-threatlens processes --name svchost --verify   # + SHA256 and Authenticode signature
-threatlens process 4832                        # one process: image, signature, resources, lineage
-threatlens tree --pid 8592 --depth 3
-
-# Network
-threatlens network --listening                 # every socket with owning process and service
-threatlens network --external --json
-threatlens connections --external --verify     # active connections grouped by process
-
-# Investigation
-threatlens inspect 4832                        # process + sockets + communication chains + detections
-
-# Monitoring
-threatlens monitor                             # live dashboard (q to quit)
-threatlens monitor --stream                    # line-by-line stream of changes and detections
-threatlens monitor --stream --events all --loopback   # include inventory, enrichment, loopback
-threatlens monitor --json --duration 300 | Out-File -Encoding ascii events.jsonl
-threatlens status                              # engine health (from another terminal) + self-test
-
-# Response (confirmed + audited; firewall needs admin)
-threatlens suspend 4832          # freeze a process while you investigate
-threatlens resume 4832
-threatlens terminate 4832        # irreversible; refuses protected processes by default
-threatlens clear-ram             # trim working sets to free physical RAM
-threatlens firewall block-ip 185.1.2.3
-threatlens firewall list | unblock "ThreatLens:ip:185.1.2.3"
-
-# Baselines, allowlist, persistence, history
-threatlens baseline create
-threatlens baseline compare      # what's new since the baseline
-threatlens allow sha256 <HASH> --reason "internal tool"
-threatlens persistence           # autostart entries (Run keys, Startup, tasks, services)
-threatlens events --type PROCESS_STARTED --since 2h
-threatlens alerts | threatlens alerts show <ID> | threatlens alerts set-status <ID> resolved
-threatlens db info | cleanup | vacuum
-
-# Rules and configuration
-threatlens rules
-threatlens rules show PROC-006
-threatlens config init | show | path | validate
-```
-
-All commands accept `--json`. The full command set is in `threatlens --help`.
-
-Every command works the same in PowerShell and Command Prompt. The examples above use PowerShell
-syntax only for redirection: in cmd, replace `| Out-File -Encoding ascii events.jsonl` with
-`> events.jsonl` (the JSON output is already ASCII).
-
-Global flags work before or after the command: `--json`, `-q/--quiet`, `-v/--verbose`,
-`--no-color`, `--config PATH`, `--version`, `-h/--help`.
-
-### What a detection looks like
-
-```
-12:04:11.207  SUSPICIOUS          PROC-005  Windows system binary name from an unexpected location  score +45 · HIGH confidence
-              svchost.exe (PID 2520): svchost.exe running from an unexpected directory
-              C:\Users\alice\AppData\Local\Temp\lab\svchost.exe
-              • [observed] Process is named svchost.exe, the name of a core Windows binary: svchost.exe
-              • [observed] Actual location: C:\Users\alice\AppData\Local\Temp\lab\svchost.exe
-              • [inferred] The genuine binary runs only from: c:\windows\system32, c:\windows\syswow64
-```
-
-Detections are **signals that require investigation, not verdicts**. Each carries a score
-contribution (max +60 per rule), a confidence, evidence labelled *observed* or *inferred*, MITRE
-ATT&CK references, and — in `inspect` — why it matters and what you can do.
-
-### The dashboard
-
-![Inspecting a flagged process: identity, signature, risk score and evidence](docs/assets/screenshots/inspect.png)
+### Keyboard controls
 
 | Key | Action |
 |-----|--------|
-| ↑ ↓ PgUp PgDn Home End | Select a process. The highlight follows the process even when the list re-sorts |
-| **T** or **Delete** | Stop (terminate) the selected process. A panel shows its PID, name, path and user, and nothing happens until you press **Y**. [Protected processes](#protected-processes) are refused |
-| **C** | Clear RAM: trim the working sets of every process you can access (see below). Asks first; runs in the background |
-| **Enter** | Inspect the selected process: identity, signature, sockets, risk score and the evidence for it. The panel follows the selection |
-| R / P / M / N | Sort by risk / CPU / memory / name |
-| / | Filter by process name, PID or user. Enter keeps the filter, Esc clears it. While you type, letters are never treated as commands |
-| L | Show loopback connections |
-| Space | Pause: freeze the lists so rows stop moving |
-| Q or Esc | Quit (Esc first closes an open dialog or panel, then clears the filter) |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Select a process. The selection stays on it when the list re-sorts |
+| `Enter` | Inspect the selected process |
+| `/` | Filter by name, PID or user as you type. `Enter` keeps the filter, `Esc` clears it |
+| `R` `P` `M` `N` | Sort by risk, CPU, memory or name |
+| `T` or `Delete` | Stop the selected process, after you confirm |
+| `C` | Clear RAM, after you confirm ([what this does](#clear-ram)) |
+| `Space` | Pause the lists |
+| `L` | Show or hide loopback connections |
+| `Q` or `Esc` | Quit. `Esc` first closes an open panel, then clears the filter |
 
-Every stop and clear-RAM, including cancelled and refused ones, is recorded in the audit log.
+## What it does
 
-**What "Clear RAM" does.** It asks Windows to move each process's idle pages out of physical
-memory (`EmptyWorkingSet`, the same as Sysinternals RAMMap's *Empty Working Sets*). "In use" RAM
-drops right away and nothing is closed or deleted. Programs page that memory back in when they
-next touch it, so they may be briefly slower. Windows already uses free RAM for caching, so this
-is useful before starting something memory-hungry, not as a routine speed-up. As a standard user
-only your own processes are trimmed; run elevated to include other processes.
+| Area | What you get |
+|---|---|
+| **See** | Processes and their parents, network connections and the program behind each one, autostart entries, and file activity in sensitive folders |
+| **Detect** | 17 rules covering deceptive names, unusual locations, bad signatures, suspicious PowerShell, network behaviour and new autostart entries |
+| **Prioritise** | One risk score per process, built from all of its evidence |
+| **Respond** | Suspend, resume or stop a process, or block an address in Windows Firewall |
+| **Compare** | Save a baseline of your PC, then see what has changed since |
+| **Record** | Events, alerts and actions in a local database, with JSON output for scripts |
+
+## Detection
+
+All 17 rules are mapped to [MITRE ATT&CK](https://attack.mitre.org/).
+
+| Looks for | Rules | ATT&CK techniques |
+|-----------|-------|-------------------|
+| Names that imitate documents or Windows files | PROC-005, PROC-008 | T1036.002, T1036.005, T1036.007 |
+| Programs running from temporary folders | PROC-001 | T1204.002 |
+| Unsigned programs and invalid signatures | PROC-002, SIG-001 | T1036.001, T1204.002, T1553.002 |
+| Unusual parent and child processes | PROC-003, TREE-001 | T1059, T1204.002 |
+| Obfuscated PowerShell and misused Windows tools | PROC-006, PROC-007 | T1027.010, T1059.001, T1218 |
+| Unusual connections and new listening ports | NET-001 to NET-004, PROC-004 | T1046, T1071, T1105, T1571 |
+| New autostart entries, tasks, services and dropped files | PERSIST-001, PERSIST-002, FILE-001 | T1053.005, T1105, T1543.003, T1547.001 |
+
+Every rule, its false positives and how to tune it: [Detection rules](docs/detection-rules.md).
+
+### How the score works
+
+Take the `invoice.pdf.exe` example above:
+
+| Evidence | Points |
+|----------|--------|
+| PROC-008: the name hides `.exe` behind a document extension | 40, high confidence |
+| PROC-001: it runs from a temporary folder | 20, medium confidence, so it counts as 15 |
+| Combined, so that each extra signal adds a little less | 49 |
+| Two independent kinds of evidence agree | +5 |
+| **Risk score** | **54, MEDIUM** |
+
+A score of 40 or more raises an alert, and no single rule can reach HIGH on its own. To keep
+ordinary software quiet, the network rules skip programs in trusted locations such as
+`Program Files`, and most of them also skip programs with a valid signature.
+
+A detection is **a reason to investigate, not a verdict**. Unusual software is not always malicious.
+
+## Commands
+
+The dashboard is the quickest way in, but everything also works as a command. These examples use
+`threatlens`; with the download, type `.\ThreatLens.exe` instead.
+
+| Command | What it does |
+|---------|--------------|
+| `threatlens monitor` | Open the live dashboard |
+| `threatlens processes --sort memory` | List processes, largest memory use first |
+| `threatlens inspect <PID>` | Explain why a process looks suspicious |
+| `threatlens tree --pid <PID>` | Show what a process has started |
+| `threatlens connections --external` | Show which programs are connected to the internet |
+| `threatlens persistence` | List what starts with Windows |
+| `threatlens baseline create` | Save the current state, to check later with `baseline compare` |
+| `threatlens alerts` | Review the alerts raised so far |
+| `threatlens suspend <PID>` | Freeze a process while you investigate. `resume` undoes it |
+| `threatlens status` | Check that ThreatLens itself is healthy |
+
+Add `--json` to any command for machine-readable output. For everything else, run
+`threatlens --help` or `threatlens <command> --help`.
+
+<details>
+<summary><b>More examples</b></summary>
+
+```powershell
+# Investigate
+threatlens processes --name svchost --verify      # add SHA256 and signature
+threatlens network --listening                    # listening sockets, with process and service
+threatlens events --type PROCESS_STARTED --since 2h
+
+# Monitor without the dashboard
+threatlens monitor --stream
+threatlens monitor --json --duration 300 | Out-File -Encoding ascii events.jsonl
+
+# Triage alerts
+threatlens alerts show <ID>
+threatlens alerts set-status <ID> resolved
+threatlens allow sha256 <HASH> --reason "internal tool"
+
+# Respond
+threatlens terminate <PID>                        # cannot be undone
+threatlens firewall block-ip 203.0.113.10         # needs administrator rights
+threatlens firewall list
+threatlens firewall unblock "ThreatLens:ip:203.0.113.10"
+
+# Rules, settings and database
+threatlens rules show PROC-006
+threatlens config init
+threatlens db info
+```
+
+In Command Prompt, replace `| Out-File -Encoding ascii events.jsonl` with `> events.jsonl`.
+
+</details>
+
+## Safe by default
+
+ThreatLens only acts when you tell it to. Detection code cannot suspend, stop or block anything.
+Every action you take, including cancelled and refused ones, is recorded in the audit log.
 
 ### Protected processes
 
@@ -245,95 +200,148 @@ Critical Windows processes are protected by default. ThreatLens refuses to stop 
   starts with entries such as `svchost.exe`, `dwm.exe` and `MsMpEng.exe`;
 * processes it can see running at SYSTEM integrity, and ThreatLens itself.
 
-Each refusal shows the reason and is recorded in the audit log. The dashboard has no way around it.
+The dashboard has no way around this.
 
-**Advanced override.** On the command line, `suspend` and `terminate` accept `--force-protected`.
-ThreatLens still asks you to confirm, unless you also pass `--yes` or have turned off
-`require_confirmation` in the configuration. Forcing a critical process to stop can crash Windows
-or sign you out, so use it only if you are sure.
+> [!WARNING]
+> **Advanced override.** On the command line, `suspend` and `terminate` accept
+> `--force-protected`. ThreatLens still asks you to confirm, unless you also pass `--yes` or have
+> turned off `require_confirmation` in the configuration. Forcing a critical process to stop can
+> crash Windows or sign you out.
 
-## Detection methodology
+### Clear RAM
 
-17 rules across origin, signature, masquerading, lineage, command-line, network, persistence and
-file behaviour. Full specifications, false positives and tuning:
-[`docs/detection-rules.md`](docs/detection-rules.md).
+Clear RAM asks Windows to move idle memory pages out of physical memory. Nothing is closed or
+deleted, but programs may be briefly slower when they next need that memory. Windows already manages
+RAM well, so this helps before you start something memory-hungry, not as a routine speed-up.
 
-* **Unknown ≠ malicious, unsigned ≠ malware.** Network and signature rules stay silent for
-  executables in trusted locations or with a valid signature; no port is "bad" by itself.
-* **Context through correlation.** Lineage is verified (a parent must predate its child); sockets are
-  joined to processes by PID *and* kernel creation time; "connected N seconds after start" uses
-  kernel timestamps.
-* **Measured false-positive control.** On the development machine, all ~295 running processes
-  produce zero detections; benign lab stand-ins (a renamed copy of `ping.exe` in Temp, an encoded
-  `Start-Sleep`) are detected with the expected rules.
-* **No automatic response.** Detection code cannot suspend, terminate or block anything.
-* **Combined risk.** Per-process detections combine by noisy-OR, weighted by confidence, plus a
-  bonus when independent categories agree. All-LOW evidence is capped at 39 and single-category
-  evidence at 59, so one noisy signal cannot reach HIGH. Scores of 40+ raise an alert.
+## Privacy and permissions
 
-## Permissions
+* **Your data stays local.** The configuration, database and log are in `%LOCALAPPDATA%\ThreatLens`.
+  By default, events are kept for 7 days and alerts for 90. The audit log is kept indefinitely.
+* **Secrets are redacted by default.** Passwords and tokens that ThreatLens recognises in command
+  lines are hidden before anything is stored or shown.
+* **No administrator rights needed to monitor.** As a standard user you see all processes and connections.
+  Running as administrator adds details about processes that belong to SYSTEM and other users.
+  Anything Windows withholds is marked, for example `<access denied>`.
 
-ThreatLens never requests elevation. As a **standard user** you get every process's identity,
-lineage, CPU, memory and — for nearly all processes — executable path, hash and signature, plus all
-sockets with their owning process. Command line, user and integrity level are available for your
-own processes. **Running elevated** adds those for SYSTEM and other users' processes (and lets
-command-line rules evaluate them). Protected processes (PPL) remain unreadable even to
-administrators. Unavailable fields always show the reason, e.g. `<access denied>`.
-
-See the full [privilege matrix](docs/architecture.md#4-privilege-matrix).
+More detail: [Security policy](SECURITY.md) and
+[privilege matrix](docs/architecture.md#4-privilege-matrix).
 
 ## How it works
 
-* **Processes:** one `NtQuerySystemInformation` call per snapshot (~9 ms steady-state for ~275
-  processes) plus one handle per new process; a handle-free kernel query recovers exe paths when
-  access is denied.
-* **Network:** `GetExtendedTcpTable`/`GetExtendedUdpTable` with the *owner module* table class for
-  kernel socket creation times and service names.
-* **Engine:** one thread per monitor with backoff and a timeout watchdog; a bounded event bus that
-  counts drops; low-priority background enrichment; atomic status file; single-instance lock.
-  One failing collector never stops the others.
+```mermaid
+flowchart LR
+    W[Windows APIs] --> M[Collectors and monitors]
+    M --> B[Event bus]
+    B --> D[Detection engine]
+    D --> S[Risk score and alerts]
+    S --> U[Dashboard and commands]
+    B --> DB[(Local database)]
+    S --> DB
+    U --> Y{You confirm}
+    Y --> R[Response]
+    R --> DB
+```
 
-Details: [`docs/windows-internals.md`](docs/windows-internals.md) · design:
-[`docs/architecture.md`](docs/architecture.md).
+ThreatLens takes regular snapshots of processes and connections and turns the differences into
+events. It matches each connection to its process by PID **and** start time, so a reused PID is never
+mistaken for the old process. If one monitor fails, the others keep running.
 
-## Limitations
+## Install from source
 
-* Polling misses processes and connections that live shorter than the interval.
-* Parent PIDs can be spoofed and command lines rewritten by the process itself.
-* Signature revocation is not checked (no network access).
-* Location checks use default Windows ACLs, not each folder's actual ACL.
-* Scheduled tasks are only visible when running elevated (the Tasks folder is admin-only).
-* File events do not identify the writing process.
-* Event-log ingestion and per-process DNS are not implemented (both need Administrator and
-  non-default machine policy).
-* The firewall `list` command parses English `netsh` output.
+You need Python 3.12 or later.
 
-## Security
+```powershell
+git clone https://github.com/Cheekurthi-Vamsi/ThreatLens.git
+cd ThreatLens
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -e .
+threatlens monitor
+```
 
-See [SECURITY.md](SECURITY.md): what ThreatLens will never do, how it protects itself (secret
-redaction, log/terminal-injection defences, strict config and status-file validation, PID-reuse
-safety), and known limitations.
+<details>
+<summary><b>If PowerShell blocks the activation script</b></summary>
 
-## Development
+Allow scripts in the current window only, then activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+</details>
+
+<details>
+<summary><b>Use <code>threatlens</code> in every terminal</b></summary>
+
+Install it into your regular Python, from the repository folder and with no virtual environment
+active:
+
+```powershell
+py -m pip install -e .
+```
+
+Open a new terminal, and `threatlens` works in both PowerShell and Command Prompt. If the command is
+not found, add the folder printed by this command to your user `PATH`:
+
+```powershell
+py -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+```
+
+To remove it, run `py -m pip uninstall threatlens`.
+
+</details>
+
+<details>
+<summary><b>Build ThreatLens.exe yourself</b></summary>
 
 ```powershell
 pip install -e ".[dev]"
-ruff format --check src tests; ruff check src tests
-mypy
-pytest                                   # unit tests (fakes) + integration tests (real Windows APIs)
-python scripts/generate_rule_docs.py     # after changing rule metadata
-python scripts/build_brand_assets.py     # after changing the logo (needs pip install -e ".[brand]")
+pyinstaller ThreatLens.spec --noconfirm
 ```
 
-Integration tests only observe benign processes they spawn themselves: sleeping interpreters,
-loopback-only sockets, renamed copies of `ping.exe` pinging `127.0.0.1`, and an encoded
-`Start-Sleep`. The persistence test adds and removes one value in the current user's own `Run` key.
-No test contacts the internet.
+The result is `dist\ThreatLens.exe`, about 17 MB.
 
-To see detections live on your own machine, use the benign lab: [`scripts/lab`](scripts/lab/README.md).
+</details>
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [`docs/troubleshooting.md`](docs/troubleshooting.md).
+## Limitations
+
+* Processes and connections that start and end between two snapshots can be missed.
+* A process can fake its parent PID or rewrite its own command line.
+* Scheduled tasks are only visible when you run ThreatLens as administrator.
+* Signature checks do not look up revoked certificates, because that needs the internet.
+* Location checks assume the default Windows folder permissions.
+* File events do not show which process wrote the file.
+* Windows event logs and DNS lookups per process are not covered yet.
+* `threatlens firewall list` only understands English versions of Windows.
+
+## Documentation
+
+| Read this | For |
+|-----------|-----|
+| [Changelog](CHANGELOG.md) | What is new in 0.2.0 |
+| [Detection rules](docs/detection-rules.md) | Every rule, with false positives and tuning |
+| [Troubleshooting](docs/troubleshooting.md) | Access denied, missing data and other common questions |
+| [Test lab](scripts/lab/README.md) | Harmless scenarios that trigger real detections |
+| [Architecture](docs/architecture.md) | Design, data model and roadmap |
+| [Windows internals](docs/windows-internals.md) | The Windows APIs used, and why |
+| [Security policy](SECURITY.md) | What ThreatLens will never do, and how to report a vulnerability |
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, then check your
+change with:
+
+```powershell
+pip install -e ".[dev]"
+ruff format --check src tests
+ruff check src tests
+mypy
+pytest
+```
+
+The tests only observe harmless processes they start themselves, and none of them use the internet.
 
 ## License
 
-MIT
+[MIT](LICENSE)
