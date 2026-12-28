@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 from fixtures.fakes import BASE_TIME, minutes
+from threatlens import __version__
 from threatlens.core.models import (
     BusStats,
     EngineState,
@@ -28,7 +29,7 @@ from threatlens.ui.event_stream import EventStreamPrinter, format_event
 
 def status(state: EngineState = EngineState.RUNNING, updated: float = 5) -> EngineStatus:
     return EngineStatus(
-        version="0.1.0",
+        version=__version__,
         pid=1234,
         process_key="1234:1",
         state=state,

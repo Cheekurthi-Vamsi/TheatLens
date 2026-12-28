@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "threatlens"
-version = "0.1.0"
+version = "0.2.0"
 description = "Windows host security, activity monitoring and response engine (defensive, local-first)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -37,6 +37,8 @@ dev = [
     "ruff>=0.5",
     "pyinstaller>=6.6",
 ]
+# Only needed to regenerate the logo files with scripts/build_brand_assets.py
+brand = ["pillow>=11"]
 
 [project.scripts]
 threatlens = "threatlens.cli:main"
