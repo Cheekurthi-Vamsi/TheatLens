@@ -41,6 +41,20 @@ PYTHON = getattr(sys, "_base_executable", sys.executable)
 SPAWN_TIMEOUT_SECONDS = 10.0
 
 
+def _running_image() -> str:
+    """The image file this interpreter really runs from, asked of the Windows loader.
+
+    Microsoft Store Python is started through an app execution alias, so the path used to launch
+    it (``PYTHON``) is not the file Windows reports for the running process.
+    """
+    buffer = ctypes.create_unicode_buffer(32_768)
+    ctypes.WinDLL("kernel32").GetModuleFileNameW(None, buffer, len(buffer))
+    return buffer.value
+
+
+PYTHON_IMAGE = _running_image() if sys.platform == "win32" else PYTHON
+
+
 def spawn_sleeper(*extra_args: str) -> subprocess.Popen[bytes]:
     marker = f"threatlens-test-{uuid.uuid4().hex}"
     return subprocess.Popen(
@@ -86,7 +100,7 @@ class TestBulkEnumeration:
         entries = {e.pid: e for e in ntapi.SystemProcessQuery().query()}
         me = entries[os.getpid()]
         assert me.ppid == os.getppid()
-        assert me.image_name.lower() == Path(PYTHON).name.lower()
+        assert me.image_name.lower() == Path(PYTHON_IMAGE).name.lower()
         assert me.num_threads >= 1
         assert me.working_set > 0
         assert abs(me.create_time_epoch - time.time()) < 24 * 3600
@@ -97,7 +111,7 @@ class TestBulkEnumeration:
         assert nt_path.lower().startswith("\\device\\")
         resolved = windows.DevicePathResolver().to_win32(nt_path)
         assert resolved is not None
-        assert os.path.samefile(resolved, PYTHON)
+        assert os.path.samefile(resolved, PYTHON_IMAGE)
 
     def test_image_name_for_nonexistent_pid_raises(self) -> None:
         with pytest.raises(OSError):
@@ -108,7 +122,7 @@ class TestCollector:
     def test_spawned_child_is_fully_observed(self, child: subprocess.Popen[bytes]) -> None:
         info = wait_for(ProcessCollector(), child.pid)
         assert info.ppid == os.getpid()
-        assert info.exe is not None and os.path.samefile(info.exe, PYTHON)
+        assert info.exe is not None and os.path.samefile(info.exe, PYTHON_IMAGE)
         assert info.cmdline is not None and info.cmdline[-2:] == ("--password", REDACTED)
         assert "hunter2" not in " ".join(info.cmdline)
         assert info.username is not None

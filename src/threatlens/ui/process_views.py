@@ -138,7 +138,7 @@ def process_detail(
     image.add_row("Path", _value(process, "exe", process.exe))
     image.add_row("Command line", _value(process, "cmdline", process.command_line))
     image.add_row("SHA256", _value(process, "sha256", process.sha256))
-    image.add_row("Signature", _signature_detail(process))
+    image.add_row("Signature", signature_detail(process))
 
     resources = _grid()
     resources.add_row("CPU", Text(f"{format_percent(process.cpu_percent)} % of total capacity"))
@@ -185,7 +185,7 @@ def process_detail(
     return Panel(Group(*sections[:-1]), title=title, title_align="left", border_style="cyan")
 
 
-def _signature_detail(process: ProcessInfo) -> Text:
+def signature_detail(process: ProcessInfo) -> Text:
     signature = process.signature
     if signature is None:
         return _value(process, "signature", None)

@@ -262,8 +262,8 @@ class FirstSeenExecutableOutbound(_DeferringNetworkRule):
         mitre_techniques=("T1071",),
         false_positives=("Any newly installed or first-run unsigned application",),
         recommendation=(
-            "Confirm the program is expected; if so, allowlist it by path or hash (baselines "
-            "arrive in a later phase)."
+            "Confirm the program is expected; if so, allowlist it by path or hash, or capture a "
+            "baseline with 'threatlens baseline create'."
         ),
     )
 

@@ -68,5 +68,7 @@ class KeyReader:
                     self._queue.put(key)
             elif char in ("\r", "\n"):
                 self._queue.put("ENTER")
+            elif char == "\x08":
+                self._queue.put("BACKSPACE")
             else:
                 self._queue.put(char)

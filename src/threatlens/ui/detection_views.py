@@ -37,7 +37,7 @@ _OBSERVATION_LABELS: dict[Observation, str] = {
 }
 
 
-def _evidence_lines(result: DetectionResult, indent: str) -> Text:
+def evidence_lines(result: DetectionResult, indent: str) -> Text:
     text = Text()
     for index, item in enumerate(result.evidence):
         if index:
@@ -71,7 +71,7 @@ def detection_stream_text(result: DetectionResult) -> Text:
     if result.exe:
         text.append(f"\n{' ' * 14}{sanitize_display(result.exe)}", style=colors.MUTED)
     text.append("\n")
-    text.append_text(_evidence_lines(result, " " * 14))
+    text.append_text(evidence_lines(result, " " * 14))
     return text
 
 
@@ -100,7 +100,7 @@ def detections_section(
         meta = catalog.get(result.rule_id)
         if meta is not None:
             blocks.append(Text("  Why it matters: " + meta.rationale, style=colors.MUTED))
-        blocks.append(_evidence_lines(result, "  "))
+        blocks.append(evidence_lines(result, "  "))
         if meta is not None:
             blocks.append(Text("  What you can do: " + meta.recommendation, style="green"))
         if result.mitre_techniques:
@@ -110,8 +110,7 @@ def detections_section(
         blocks.append(Text(""))
     blocks.append(
         Text(
-            "These are signals that require investigation, not a verdict. Combined risk scoring "
-            "arrives with alerts in a later phase.",
+            "These are signals that require investigation, not a verdict.",
             style=colors.MUTED,
         )
     )

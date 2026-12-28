@@ -17,7 +17,18 @@ from threatlens.collectors.network_collector import NetworkCollector
 from threatlens.collectors.process_collector import ProcessCollector
 from threatlens.config import Config
 from threatlens.core.engine import Engine
-from threatlens.core.models import ActionOutcome, ActionType, ProcessInfo, ResponseAction
+from threatlens.core.models import (
+    ActionOutcome,
+    ActionType,
+    Confidence,
+    DetectionResult,
+    EventType,
+    Evidence,
+    ProcessInfo,
+    ResponseAction,
+    RuleCategory,
+    SecurityEvent,
+)
 from threatlens.detection.alerting import AlertManager
 from threatlens.detection.engine import DetectionEngine
 from threatlens.detection.rules import build_rules
@@ -85,7 +96,7 @@ class Harness:
         )
         settings = DetectionSettings.from_config(Config())
         detection = DetectionEngine(build_rules(settings), self.engine.state)
-        alerts = AlertManager(40, running_check=self.engine.state.is_running)
+        alerts = self.alerts = AlertManager(40, running_check=self.engine.state.is_running)
         self.control = RecordingControl()
         self.audit: list[ResponseAction] = []
         self.trimmed: list[int] = []
@@ -117,6 +128,27 @@ class Harness:
 
     def press(self, *keys: str) -> bool:
         return self.dashboard._handle_keys(FakeKeys(list(keys)))
+
+    def flag(self, pid: int, score: int, rule_id: str = "PROC-005") -> None:
+        process = self.engine.state.process_by_pid(pid)
+        assert process is not None
+        self.alerts.handle(
+            DetectionResult(
+                rule_id=rule_id,
+                rule_name="Test rule",
+                category=RuleCategory.MASQUERADE,
+                score=score,
+                confidence=Confidence.HIGH,
+                summary="test",
+                evidence=(Evidence(description="Runs from an odd folder", value="C:\\Temp"),),
+                process_key=process.process_key,
+                pid=pid,
+                process_name=process.name,
+            )
+        )
+
+    def shown_pids(self) -> list[int]:
+        return [p.pid for p in self.dashboard._ordered()]
 
     def screen(self) -> str:
         with self.console.capture() as capture:
@@ -249,3 +281,135 @@ def test_dashboard_without_actions_explains() -> None:
     h.press("DOWN", "t", "c")
     assert h.dashboard._modal is None
     assert "not available" in h.screen()
+
+
+def test_sort_by_risk_puts_flagged_processes_first() -> None:
+    h = Harness()
+    h.flag(200, 58)
+    h.press("r")
+    assert h.shown_pids()[0] == 200
+    screen = h.screen()
+    assert "sort: risk" in screen and "58 MEDIUM" in screen
+
+
+def test_filter_matches_name_and_pid_prefix_and_escape_clears_it() -> None:
+    h = Harness()
+    h.press("/", *"NOTE")
+    assert h.shown_pids() == [200]
+    assert "1 of 3" in h.screen()
+    h.press(*["BACKSPACE"] * 4, *"10", "ENTER")
+    assert h.shown_pids() == [100]
+    assert h.press("\x1b") is True  # clears the filter instead of quitting
+    assert len(h.shown_pids()) == 3
+    assert h.press("\x1b") is False
+
+
+def test_filter_with_no_matches_is_harmless_and_can_be_cleared() -> None:
+    h = Harness()
+    h.press("END")  # notepad.exe
+    h.press("/", *"zzz")
+    assert h.shown_pids() == []
+    assert "0 of 3" in h.screen()  # says why the list is empty, and still renders
+    assert h.dashboard.selected_process() is None
+    h.press("ENTER", "DOWN", "UP", "PGDN", "END", "ENTER", "t")  # nothing to move to or act on
+    assert h.dashboard.selected_process() is None
+    assert h.dashboard._options.inspecting is False
+    assert h.dashboard._modal is None and h.control.calls == []
+    assert h.press("\x1b") is True  # clears the filter instead of quitting
+    assert sorted(h.shown_pids()) == [4, 100, 200]
+    assert "0 of 3" not in h.screen()
+
+
+def test_selection_stays_on_the_process_when_risk_reorders_the_list() -> None:
+    h = Harness()
+    h.flag(100, 45)
+    h.press("r")
+    h.press("END")
+    selected = h.dashboard.selected_process()
+    assert selected is not None
+    pid = selected.pid
+    assert h.shown_pids()[0] == 100 and h.shown_pids()[-1] == pid
+    assert "3/3" in h.screen()
+    h.flag(pid, 60)  # a new, higher alert moves the row to the top with no key pressed
+    assert h.shown_pids()[0] == pid
+    assert h.dashboard.selected_process().pid == pid  # type: ignore[union-attr]
+    assert "1/3" in h.screen()
+    h.press("ENTER")  # and inspect opens that same process
+    assert h.dashboard._options.inspecting is True
+    assert "Runs from an odd folder" in h.screen() and h.dashboard.selected_process().pid == pid  # type: ignore[union-attr]
+
+
+def test_letters_typed_into_the_filter_are_never_commands() -> None:
+    h = Harness()
+    h.press("END")
+    assert h.press("/", *"qtc", "DELETE") is True  # quit / stop / clear RAM keys, as text
+    assert h.dashboard._options.filter_text == "qtc"
+    assert h.dashboard._modal is None
+    assert h.control.calls == [] and h.audit == []
+
+
+def test_filter_that_hides_the_selection_clears_it() -> None:
+    h = Harness()
+    h.press("END")  # notepad.exe
+    h.press("/", *"chrome", "ENTER")
+    assert h.dashboard.selected_process() is None  # not silently moved onto chrome.exe
+    h.press("t")
+    assert h.dashboard._modal is None
+
+
+def test_enter_inspects_the_selected_process_with_its_evidence() -> None:
+    h = Harness()
+    h.flag(200, 58)
+    h.press("ENTER")
+    assert "INSPECT" not in h.screen()  # nothing selected yet
+    h.press("r", "HOME", "ENTER")
+    screen = h.screen()
+    assert "INSPECT" in screen and "58/100 MEDIUM" in screen
+    assert "PROC-005" in screen and "Runs from an odd folder" in screen
+    h.press("DOWN")  # the panel follows the selection
+    assert "No rule has matched this process" in h.screen()
+    assert h.press("\x1b") is True
+    assert "INSPECT" not in h.screen()
+
+
+def test_inspect_shows_signals_below_the_alert_threshold() -> None:
+    h = Harness()
+    h.flag(200, 25)
+    assert h.alerts.alerts() == []
+    h.press("END", "ENTER")
+    screen = h.screen()
+    assert "25/100 LOW" in screen and "Below the alert threshold (40)" in screen
+
+
+def test_ticker_ignores_inventory_and_enrichment() -> None:
+    h = Harness()
+    h.dashboard._recents.events.clear()
+    for kind in (EventType.PROCESS_DISCOVERED, EventType.PROCESS_ENRICHED):
+        h.dashboard.on_event(SecurityEvent(event_type=kind, source="test", data={"name": "a.exe"}))
+    assert h.dashboard._recents.events == []
+    h.dashboard.on_event(
+        SecurityEvent(
+            event_type=EventType.PROCESS_STARTED,
+            source="test",
+            pid=7,
+            data={"name": "new\x1b.exe", "parent_name": "cmd.exe"},
+        )
+    )
+    screen = h.screen()
+    assert "started" in screen and "new\\x1b.exe (7) ← cmd.exe" in screen
+
+
+def test_quit_hint_survives_a_narrow_terminal() -> None:
+    h = Harness()
+    h.console.width = 80
+    assert " quit" in h.screen()
+
+
+def test_remote_address_is_readable_at_the_default_terminal_width() -> None:
+    h = Harness()
+    h.console.width = 120
+    screen = h.screen()
+    assert "93.184.216.34:443" in screen and "chrome.exe" in screen
+    assert "STATE" not in screen  # dropped to make room
+    h.console.width = 150
+    assert "STATE" in h.screen()

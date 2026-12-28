@@ -24,5 +24,6 @@ htmlcov/
 *.db-wal
 *.db-shm
 *.log
+*.jsonl
 config.toml
 .env
